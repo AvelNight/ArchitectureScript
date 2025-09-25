@@ -53,12 +53,26 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
 
     lines.append("@startuml")
     lines.append("title " + escape_label(" | ".join(header_parts)))
+    # Global style
     lines.append("skinparam componentStyle rectangle")
     lines.append("skinparam defaultTextAlignment center")
     lines.append("skinparam shadowing false")
     lines.append("skinparam packageStyle rectangle")
-    lines.append("skinparam ArrowColor #888888")
+    lines.append("skinparam BackgroundColor #FBFBFD")
+    lines.append("skinparam DefaultFontName Arial")
+    lines.append("skinparam DefaultFontSize 14")
+    lines.append("skinparam ArrowColor #6B7280")
     lines.append("skinparam ArrowThickness 1")
+    lines.append("skinparam ArrowFontColor #374151")
+    lines.append("skinparam ArrowFontSize 12")
+    lines.append("skinparam ComponentBorderColor #D1D5DB")
+    lines.append("skinparam ComponentBackgroundColor #FFFFFF")
+    lines.append("skinparam PackageBorderColor #9CA3AF")
+    lines.append("skinparam PackageBackgroundColor #F3F4F6")
+    lines.append("skinparam RectangleBackgroundColor #FFFFFF")
+    lines.append("skinparam RoundCorner 8")
+    lines.append("skinparam Shadowing false")
+    lines.append("hide stereotype")
     lines.append("")
 
     zones: Dict[str, Any] = model.get("network_zones", {}) or {}
@@ -66,6 +80,12 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
     internal: List[Dict[str, Any]] = model.get("internal_components", []) or []
 
     # Zones: order and grouping
+    zone_colors: Dict[str, str] = {
+        "app_tier": "#DBEAFE",    # blue-100
+        "db_tier": "#EDE9FE",     # violet-100
+        "dmz": "#FEF3C7",         # amber-100
+        "internet": "#F3F4F6",    # gray-100
+    }
     def zone_alias(zkey: str) -> str:
         return make_id('zone_' + zkey)
 
@@ -75,27 +95,27 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
             known_order.append(z)
     remaining = [z for z in zones.keys() if z not in known_order]
 
-    # Group app_tier & db_tier together (same level)
-    if any(z in zones for z in ["app_tier", "db_tier"]):
-        lines.append("together {")
-        for z in ["app_tier", "db_tier"]:
-            if z in zones:
-                zv = zones[z]
-                lines.append(f"package \"{escape_label(zone_title(z, zv))}\" as {zone_alias(z)} {{")
-                lines.append("}")
-        lines.append("}")
+    # Output app_tier & db_tier (we'll align via hidden links instead of 'together')
+    for z in ["app_tier", "db_tier"]:
+        if z in zones:
+            zv = zones[z]
+            zclr = zone_colors.get(z, "#F3F4F6")
+            lines.append(f"package \"{escape_label(zone_title(z, zv))}\" as {zone_alias(z)} {zclr} {{")
+            lines.append("}")
 
     # Then dmz, then internet
     for z in ["dmz", "internet"]:
         if z in zones:
             zv = zones[z]
-            lines.append(f"package \"{escape_label(zone_title(z, zv))}\" as {zone_alias(z)} {{")
+            zclr = zone_colors.get(z, "#F3F4F6")
+            lines.append(f"package \"{escape_label(zone_title(z, zv))}\" as {zone_alias(z)} {zclr} {{")
             lines.append("}")
 
     # Any remaining zones not explicitly ordered
     for zk in remaining:
         zv = zones[zk]
-        lines.append(f"package \"{escape_label(zone_title(zk, zv))}\" as {zone_alias(zk)} {{")
+        zclr = zone_colors.get(zk, "#F3F4F6")
+        lines.append(f"package \"{escape_label(zone_title(zk, zv))}\" as {zone_alias(zk)} {zclr} {{")
         lines.append("}")
 
     # Enforce vertical stacking: app/db above dmz above internet using hidden links
@@ -115,6 +135,7 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
         name = p.get("name") or "partner"
         nid = make_id("partner_" + name)
         node_ids[f"partners.{name}"] = nid
+        stereotype = "<<Partner>>"
         label_lines: List[str] = [name]
         if p.get("status"):
             label_lines.append(p["status"]) 
@@ -129,7 +150,7 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
         if p.get("callback_urls"):
             label_lines.append("CB URLs: " + ", ".join(p["callback_urls"]))
         label = "\\n".join(label_lines)
-        lines.append(f"  component \"{escape_label(label)}\" as {nid}")
+        lines.append(f"  component \"{escape_label(label)}\" as {nid} {stereotype}")
     if internet_zone_id:
         lines.append("}")
     lines.append("")
@@ -157,7 +178,7 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
             if comp.get("ips"):
                 label_lines.append("IPs: " + ", ".join(comp["ips"]))
             label = "\\n".join(label_lines)
-            lines.append(f"  component \"{escape_label(label)}\" as {nid}")
+            lines.append(f"  component \"{escape_label(label)}\" as {nid} <<Internal>>")
         lines.append("}")
     lines.append("")
 
@@ -174,7 +195,7 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
         if node.get("ips"):
             label_lines.append("IPs: " + ", ".join(node["ips"]))
         label = "\\n".join(label_lines)
-        lines.append(f"component \"{escape_label(label)}\" as {nid}")
+        lines.append(f"component \"{escape_label(label)}\" as {nid} <<External>>")
         declared_nodes.add(nid)
         adhoc_counter += 1
         return nid
@@ -196,7 +217,7 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
             if defn == "any":
                 nid = make_id("any")
                 if (nid not in node_ids.values()) and (nid not in declared_nodes):
-                    lines.append(f"component \"Any\" as {nid}")
+                    lines.append(f"component \"Any\" as {nid} <<External>>")
                     declared_nodes.add(nid)
                 # track mapping for reuse
                 node_ids.setdefault("any", nid)
@@ -211,7 +232,7 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
         dst_id = resolve(dst_def)
 
         # Edge style by status/action
-        color = "#888888"
+        color = "#6B7280"
         if action == "deny":
             color = "#cc0000"
         elif "нов" in status:
@@ -232,11 +253,37 @@ def build_plantuml(model: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
             label_parts.append(str(purpose))
         label = " | ".join(label_parts)
 
-        arrow = "-[#000000]->" if action == "deny" else f"-[{color}]->"
+        if action == "deny":
+            arrow = "-[#000000,dashed,thickness=3]->"
+        else:
+            arrow = f"-[{color},thickness=2]->"
         if not label:
             lines.append(f"{src_id} {arrow} {dst_id}")
         else:
             lines.append(f"{src_id} {arrow} {dst_id} : {escape_label(label)}")
+
+    # Component stereotypes styling
+    lines.insert(3, "skinparam component<<Partner>> BackgroundColor #E0F2FE")  # sky-100
+    lines.insert(4, "skinparam component<<Partner>> BorderColor #38BDF8")
+    lines.insert(5, "skinparam component<<Internal>> BackgroundColor #ECFDF5")  # emerald-50
+    lines.insert(6, "skinparam component<<Internal>> BorderColor #10B981")
+    lines.insert(7, "skinparam component<<External>> BackgroundColor #F3F4F6")
+    lines.insert(8, "skinparam component<<External>> BorderColor #9CA3AF")
+
+    # Legend (simple text, avoid table syntax for server compatibility)
+    lines.append("")
+    lines.append("legend right")
+    lines.append("Обозначения:")
+    lines.append("- Партнёр: голубой фон")
+    lines.append("- Внутренний компонент: светло-зелёный фон")
+    lines.append("- Внешний / Any: светло-серый фон")
+    lines.append("")
+    lines.append("Статусы потоков:")
+    lines.append("- действующий: линия <#2ca02c> толщ.2")
+    lines.append("- новый: линия <#1f77b4> толщ.2")
+    lines.append("- изменяется: линия <#ff7f0e> толщ.2")
+    lines.append("- deny: пунктир <#cc0000> толщ.3")
+    lines.append("endlegend")
 
     lines.append("@enduml")
     return "\n".join(lines) + "\n", node_ids
